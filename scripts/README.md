@@ -35,9 +35,11 @@ your machine (it is read from an environment variable, never written anywhere).
 | `run "task"` | Full loop: plan → build → review → fix → review, up to 4 rounds |
 | `plan "task"` | Just a plan, saved to `crew_out/plan.md` |
 | `build "task" --plan crew_out/plan.md` | Just write the files |
-| `review --file some/file.kt --task "..."` | Just a second opinion |
+| `build "task" --notes crew_out/review-round-1.md` | Rebuild, addressing review notes |
+| `review "what to check" --file some/file.kt` | Just a second opinion |
 
 Add context with `--file` (repeatable): `--file README.md --file core/src/...`.
+(On Windows, use `python` instead of `python3`.)
 
 ## Output
 

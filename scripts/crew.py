@@ -3,14 +3,18 @@
 A tiny crew on one OpenRouter key: a Planner, a Builder and a Reviewer, all cheap.
 
 Run it on your own computer, with your key in an environment variable:
+
     export OPENROUTER_API_KEY=sk-or-...        (macOS/Linux)
     setx OPENROUTER_API_KEY "sk-or-..."        (Windows, once, then reopen the terminal)
 
     python3 crew.py run "build a simpler companion app: character cards, chat, memory"
     python3 crew.py plan "how should the memory table look?"
-    python3 crew.py review --file module/src/main/kotlin/com/companion2/module/Session.kt
+    python3 crew.py review "check this for bugs" --file module/src/main/kotlin/com/companion2/module/Session.kt
+
+(On Windows use `python` instead of `python3`.)
 
 Outputs land in crew_out/, newest round last. Cost of every call is printed as it happens.
+Needs Python 3.9 or newer. Nothing but the standard library.
 """
 
 import argparse
@@ -78,29 +82,38 @@ def call(model: str, system: str, user: str, key: str, max_tokens: int, temperat
             "X-Title": "companion-2 crew",
         },
     )
+    last_detail = ""
     for attempt in range(4):
         try:
             with urllib.request.urlopen(req, timeout=300) as r:
                 data = json.loads(r.read().decode())
-            text = data["choices"][0]["message"]["content"]
+            message = data["choices"][0]["message"]
+            text = message.get("content")
+            if not text:
+                fail(f"[{model}] returned no message content "
+                     f"(finish reason: {data['choices'][0].get('finish_reason', '?')}); try again or raise --max-tokens")
             usage = data.get("usage", {})
             print(f"  [{model}] in={usage.get('prompt_tokens', '?')} out={usage.get('completion_tokens', '?')} "
                   f"cost=${usage.get('cost', 0)}")
             return text
         except urllib.error.HTTPError as e:
-            detail = e.read().decode()[:200]
-            if e.code in (429, 500, 502, 503) and attempt < 3:
+            last_detail = e.read().decode(errors="replace")[:200]
+            if e.code in (408, 429, 500, 502, 503, 504) and attempt < 3:
                 wait = 15 * (attempt + 1)
                 print(f"  [{model}] busy ({e.code}), waiting {wait}s")
                 time.sleep(wait)
                 continue
-            fail(f"OpenRouter call failed: {e.code} {detail}")
-        except urllib.error.URLError as e:
+        except urllib.error.URLError:
+            last_detail = "network error"
             if attempt < 3:
                 time.sleep(10)
                 continue
-            fail(f"network error: {e}")
-    fail("gave up after retries")
+        except (json.JSONDecodeError, KeyError, IndexError, TypeError) as e:
+            last_detail = f"unparsable reply ({e.__class__.__name__})"
+            if attempt < 3:
+                time.sleep(5)
+                continue
+    fail(f"OpenRouter call failed after retries: {last_detail}")
 
 
 def call_reviewer(system: str, user: str, key: str, max_tokens: int) -> str:
@@ -124,22 +137,33 @@ def read_files(paths):
 FILE_RE = re.compile(r"^--- FILE: (.+?) ---\s*$", re.MULTILINE)
 
 
+def strip_fence(body: str) -> str:
+    """Drop a markdown code fence the builder may have wrapped a file in."""
+    lines = body.splitlines()
+    if lines and lines[0].startswith("```"):
+        lines = lines[1:]
+    if lines and lines[-1].rstrip() == "```":
+        lines = lines[:-1]
+    return "\n".join(lines)
+
+
 def parse_files(text: str):
     marks = list(FILE_RE.finditer(text))
     files = []
     for i, m in enumerate(marks):
         start = m.end()
         end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
-        body = text[start:end].strip().strip("`")
+        body = strip_fence(text[start:end].strip())
         files.append((m.group(1).strip(), body))
     return files
 
 
 def write_files(files: list, out_dir: Path):
     out_dir.mkdir(parents=True, exist_ok=True)
+    root = out_dir.resolve()
     for name, body in files:
-        target = out_dir / name
-        if not str(target.resolve()).startswith(str(out_dir.resolve())):
+        target = (out_dir / name).resolve()
+        if not (target == root or target.is_relative_to(root)):
             print(f"  skipped odd path {name}")
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -147,45 +171,66 @@ def write_files(files: list, out_dir: Path):
         print(f"  wrote {target}")
 
 
-def verdict(review: str):
-    head = review.strip().splitlines()[0].strip().upper() if review.strip() else ""
-    return "APPROVED" if head.startswith("APPROVED") else "NEEDS_FIX"
+def first_line(text: str) -> str:
+    stripped = text.strip()
+    return stripped.splitlines()[0] if stripped else "(empty reply)"
+
+
+def verdict(review: str) -> str:
+    return "APPROVED" if first_line(review).upper().startswith("APPROVED") else "NEEDS_FIX"
+
+
+def plan_text(task: str, files_text: str, key: str) -> str:
+    user = f"TASK:\n{task}\n\nFILES:\n{files_text}" if files_text else f"TASK:\n{task}"
+    return call(PLANNER, PLAN_SYSTEM, user, key, 2000, 0.3)
+
+
+def build_files(task: str, plan: str, files_text: str, notes: str, out_dir: Path, round_no: int, max_tokens: int, key: str):
+    user = f"TASK:\n{task}\n\nPLAN:\n{plan}\n\nREVIEW NOTES:\n{notes}\n\nFILES:\n{files_text}"
+    built = call(BUILDER, BUILD_SYSTEM, user, key, max_tokens, 0.3)
+    parsed = parse_files(built)
+    if not parsed:
+        fail("the builder returned no files; try rephrasing the task or raising --max-tokens")
+    write_files(parsed, out_dir / f"round-{round_no}")
+    return parsed
+
+
+def review_files(task: str, built_text: str, key: str) -> str:
+    user = f"TASK:\n{task}\n\nBUILT FILES:\n{built_text}"
+    return call_reviewer(REVIEW_SYSTEM, user, key, 1000)
 
 
 def cmd_plan(args, key):
-    files = read_files(args.file)
-    user = f"TASK:\n{args.task}\n\nFILES:\n{files}" if files else f"TASK:\n{args.task}"
-    plan = call(PLANNER, PLAN_SYSTEM, user, key, 2000, 0.3)
+    files_text = read_files(args.file)
+    plan = plan_text(args.task, files_text, key)
     print("\n" + plan + "\n")
     out = Path(args.out or "crew_out")
+    out.mkdir(parents=True, exist_ok=True)
     (out / "plan.md").write_text(plan, encoding="utf-8")
     print(f"saved to {out / 'plan.md'}")
 
 
 def cmd_build(args, key):
-    files = read_files(args.file)
-    notes = Path(args.notes).read_text(encoding="utf-8") if args.notes else ""
+    files_text = read_files(args.file)
     plan = args.plan or ""
     if plan and Path(plan).is_file():
         plan = Path(plan).read_text(encoding="utf-8")
+    notes = Path(args.notes).read_text(encoding="utf-8") if args.notes else ""
     round_no = args.round or 1
-    user = f"TASK:\n{args.task}\n\nPLAN:\n{plan}\n\nREVIEW NOTES:\n{notes}\n\nFILES:\n{files}"
-    built = call(BUILDER, BUILD_SYSTEM, user, key, args.max_tokens, 0.3)
-    parsed = parse_files(built)
-    if not parsed:
-        fail("the builder returned no files; try rephrasing the task or raising --max-tokens")
-    write_files(parsed, Path(args.out or "crew_out") / f"round-{round_no}")
+    out_dir = Path(args.out or "crew_out")
+    parsed = build_files(args.task, plan, files_text, notes, out_dir, round_no, args.max_tokens, key)
+    print(f"files in {out_dir / f'round-{round_no}'}")
     return parsed
 
 
 def cmd_review(args, key):
-    files = read_files(args.file)
-    if len(files) > MAX_REVIEW_CHARS:
-        files = files[:MAX_REVIEW_CHARS] + "\n...(truncated)"
-    user = f"TASK:\n{args.task}\n\nBUILT FILES:\n{files}"
-    review = call_reviewer(REVIEW_SYSTEM, user, key, 1000)
+    built_text = read_files(args.file)
+    if len(built_text) > MAX_REVIEW_CHARS:
+        built_text = built_text[:MAX_REVIEW_CHARS] + "\n...(truncated)"
+    review = review_files(args.task, built_text, key)
     print("\n" + review + "\n")
     out = Path(args.out or "crew_out")
+    out.mkdir(parents=True, exist_ok=True)
     (out / f"review-round-{args.round or 1}.md").write_text(review, encoding="utf-8")
     return verdict(review)
 
@@ -194,29 +239,24 @@ def cmd_run(args, key):
     out = Path(args.out or "crew_out")
     out.mkdir(parents=True, exist_ok=True)
 
-    files = read_files(args.file)
-    user = f"TASK:\n{args.task}\n\nFILES:\n{files}" if files else f"TASK:\n{args.task}"
+    files_text = read_files(args.file)
     print("== planner ==")
-    plan = call(PLANNER, PLAN_SYSTEM, user, key, 2000, 0.3)
+    plan = plan_text(args.task, files_text, key)
     (out / "plan.md").write_text(plan, encoding="utf-8")
     print(f"plan saved to {out / 'plan.md'}\n")
 
     notes = ""
     for rnd in range(1, args.max_rounds + 1):
         print(f"== builder (round {rnd}) ==")
-        built_files = cmd_build(argparse.Namespace(
-            task=args.task, plan=plan, file=args.file, notes=None, round=rnd,
-            out=str(out), max_tokens=args.max_tokens,
-        ), key)
+        built_files = build_files(args.task, plan, files_text, notes, out, rnd, args.max_tokens, key)
         built_text = "\n\n".join(f"--- FILE: {n} ---\n{b}" for n, b in built_files)
         if len(built_text) > MAX_REVIEW_CHARS:
             built_text = built_text[:MAX_REVIEW_CHARS] + "\n...(truncated)"
 
         print(f"== reviewer (round {rnd}) ==")
-        review_user = f"TASK:\n{args.task}\n\nBUILT FILES:\n{built_text}"
-        review = call_reviewer(REVIEW_SYSTEM, review_user, key, 1000)
+        review = review_files(args.task, built_text, key)
         (out / f"review-round-{rnd}.md").write_text(review, encoding="utf-8")
-        print(review.strip().splitlines()[0] + f"  (full review: {out / f'review-round-{rnd}.md'})\n")
+        print(first_line(review) + f"  (full review: {out / f'review-round-{rnd}.md'})\n")
 
         if verdict(review) == "APPROVED":
             print(f"approved after {rnd} round(s). Files in {out / f'round-{rnd}'}")
@@ -238,7 +278,7 @@ def main():
         p.add_argument("--out", help="output directory (default crew_out)")
         return p
 
-    plan_p = add("plan", "just write a plan")
+    add("plan", "just write a plan")
     build_p = add("build", "write the files for a task")
     build_p.add_argument("--plan", help="plan text or a path to plan.md")
     build_p.add_argument("--notes", help="path to review notes to address")
