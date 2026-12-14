@@ -3,7 +3,6 @@
 A tiny crew on one OpenRouter key: a Planner, a Builder and a Reviewer, all cheap.
 
 Run it on your own computer, with your key in an environment variable:
-
     export OPENROUTER_API_KEY=sk-or-...        (macOS/Linux)
     setx OPENROUTER_API_KEY "sk-or-..."        (Windows, once, then reopen the terminal)
 
@@ -24,10 +23,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-PLANNER = "deepseek/deepseek-chat"
-BUILDER = "deepseek/deepseek-chat"
-REVIEWER = "z-ai/glm-4.5-flash:free"
-REVIEWER_FALLBACK = "deepseek/deepseek-chat"
+PLANNER = "deepseek/deepseek-v4.1-flash-1017"
+BUILDER = "deepseek/deepseek-v4.1-flash-1017"
+REVIEWER = "z-ai/glm-5.3-flash"
+REVIEWER_FALLBACK = "deepseek/deepseek-v4.1-flash-1017"
 MAX_REVIEW_CHARS = 60_000
 
 BASE = "https://openrouter.ai/api/v1/chat/completions"

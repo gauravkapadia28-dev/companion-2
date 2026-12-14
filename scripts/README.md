@@ -1,7 +1,8 @@
 # The crew
 
 One OpenRouter key, three cheap robots: a **Planner** (DeepSeek), a **Builder** (DeepSeek) and a
-**Reviewer** (GLM flash, free, with an automatic fallback to DeepSeek if the free tier is busy).
+**Reviewer** (GLM 5.3 Flash, a fraction of a cent per check, with an automatic fallback to DeepSeek
+if its endpoint is busy).
 `scripts/crew.py` runs them in a loop — plan, build, review — until the reviewer approves, then
 stops so tokens aren't burned.
 
@@ -45,5 +46,6 @@ Everything lands in `crew_out/`: `plan.md`, `round-N/` with the built files, and
 
 ## Budget
 
-Default roles cost about $0.27 per million words read and $1.10 per million written; the reviewer
-is free. A one-and-done build should land around $1–2 of credit.
+Planner and Builder use DeepSeek V4.1 Flash: about $0.30 per million words read and $1.20 per
+million written at peak, half that off-peak. The Reviewer (GLM 5.3 Flash) costs pennies per pass.
+A one-and-done build should land around $1–2 of credit.
