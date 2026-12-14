@@ -31,8 +31,8 @@ class BoundaryTest {
 
     @Test
     fun digestPolicyDropsAnExplicitSummaryToMetadataOnly() {
-        val out = OutboundBoundary(OutboundBoundary.Policy.DIGEST).outbound(digest("explicit things happened"))
-        assertTrue(LeakFilter.trips("explicit things happened"))
+        val out = OutboundBoundary(OutboundBoundary.Policy.DIGEST).outbound(digest("sexual things happened"))
+        assertTrue(LeakFilter.trips("sexual things happened"))
         assertEquals("", out?.summary)
         assertEquals(4, out?.turns)
     }

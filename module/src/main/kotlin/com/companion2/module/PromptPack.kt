@@ -8,8 +8,10 @@ package com.companion2.module
  */
 class PromptPack(private val read: (String) -> String?) {
 
-    val sessionSystem: String = read("session_system.txt")
-        ?: error("the prompt pack is missing session_system.txt; the module carries no prompt text of its own")
+    val sessionSystem: String by lazy {
+        read("session_system.txt")
+            ?: error("the prompt pack is missing session_system.txt; the module carries no prompt text of its own")
+    }
 
     companion object {
         fun fill(template: String, values: Map<String, String>): String {
