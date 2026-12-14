@@ -38,8 +38,8 @@ class ModelException(message: String, val status: Int = 0, val body: String? = n
 class DeepSeekClient(
     private val apiKey: () -> String?,
     private val baseUrl: String = "https://api.deepseek.com/v1",
-    private val usdPerMillionPrompt: Double = 0.27,
-    private val usdPerMillionCompletion: Double = 1.10,
+    private val usdPerMillionPrompt: Double = 0.30,
+    private val usdPerMillionCompletion: Double = 1.20,
     private val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)

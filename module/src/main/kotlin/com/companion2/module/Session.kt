@@ -102,7 +102,7 @@ class SessionManager(
 
 @Serializable
 data class ModuleConfig(
-    val model: String = "deepseek-chat",
+    val model: String = "deepseek-flash",
     val maxTokens: Int = 800,
     val temperature: Double = 0.9,
 )

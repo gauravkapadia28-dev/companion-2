@@ -18,7 +18,7 @@ class ModelClientTest {
         """.trimIndent()))
         server.start()
         val client = DeepSeekClient({ "k" }, baseUrl = server.url("/v1").toString(), usdPerMillionPrompt = 1.0, usdPerMillionCompletion = 2.0)
-        val reply = client.complete("deepseek-chat", "sys", listOf("hi"), 100, 0.5)
+        val reply = client.complete("deepseek-flash", "sys", listOf("hi"), 100, 0.5)
         assertEquals("hello again", reply.text)
         assertEquals(20, reply.promptTokens)
         assertEquals(8, reply.completionTokens)
@@ -26,7 +26,7 @@ class ModelClientTest {
         val req = server.takeRequest()
         assertEquals("/v1/chat/completions", req.path)
         assertTrue(req.getHeader("Authorization")!!.startsWith("Bearer "))
-        assertTrue(req.body.readUtf8().contains("\"model\":\"deepseek-chat\""))
+        assertTrue(req.body.readUtf8().contains("\"model\":\"deepseek-flash\""))
         server.shutdown()
     }
 
@@ -36,7 +36,7 @@ class ModelClientTest {
         server.enqueue(MockResponse().setResponseCode(401).setBody("{\"error\":\"bad key\"}"))
         server.start()
         val client = DeepSeekClient({ "k" }, baseUrl = server.url("/v1").toString())
-        val e = runCatching { client.complete("deepseek-chat", "sys", listOf("hi"), 100, 0.5) }.exceptionOrNull()
+        val e = runCatching { client.complete("deepseek-flash", "sys", listOf("hi"), 100, 0.5) }.exceptionOrNull()
         assertTrue(e is ModelException && e.status == 401)
         server.shutdown()
     }
@@ -44,7 +44,7 @@ class ModelClientTest {
     @Test
     fun noKeyFailsBeforeAnyCall() = runTest {
         val client = DeepSeekClient({ null })
-        val e = runCatching { client.complete("deepseek-chat", "sys", listOf("hi"), 100, 0.5) }.exceptionOrNull()
+        val e = runCatching { client.complete("deepseek-flash", "sys", listOf("hi"), 100, 0.5) }.exceptionOrNull()
         assertTrue(e is ModelException && e.message!!.contains("No module key"))
     }
 }
