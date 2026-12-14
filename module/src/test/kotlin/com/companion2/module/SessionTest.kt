@@ -46,6 +46,9 @@ class SessionTest {
     private val now = 2 * day
 
     private class Harness(policy: OutboundBoundary.Policy, hasCharacter: Boolean = true) {
+        private val day = 24L * 60 * 60 * 1000
+        private val now = 2 * day
+
         val store = InMemoryModuleStore()
         val port = FakePort().apply { this.hasCharacter = hasCharacter }
         val model = FakeModel()
