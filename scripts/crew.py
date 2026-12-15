@@ -24,10 +24,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-PLANNER = "deepseek/deepseek-chat"
-BUILDER = "deepseek/deepseek-chat"
-REVIEWER = "z-ai/glm-4.5-flash:free"
-REVIEWER_FALLBACK = "deepseek/deepseek-chat"
+PLANNER = "deepseek/deepseek-v4.1-flash-1214"
+BUILDER = "deepseek/deepseek-v4.1-flash-1214"
+REVIEWER = "deepseek/deepseek-chat"
+REVIEWER_FALLBACK = "deepseek/deepseek-v4.1-flash-1214"
 MAX_REVIEW_CHARS = 60_000
 
 BASE = "https://openrouter.ai/api/v1/chat/completions"
@@ -59,7 +59,7 @@ def fail(msg: str):
     sys.exit(1)
 
 
-def call(model: str, system: str, user: str, key: str, max_tokens: int, temperature: float):
+def call(model: str, system: str, user: str, key: str, max_tokens: int, temperature: float, _retry_depth: int = 0):
     body = {
         "model": model,
         "messages": [
@@ -68,6 +68,9 @@ def call(model: str, system: str, user: str, key: str, max_tokens: int, temperat
         ],
         "max_tokens": max_tokens,
         "temperature": temperature,
+        # Cap hidden reasoning and keep it out of the response; reasoning-style
+        # models otherwise burn the whole budget and return null content.
+        "reasoning": {"max_tokens": 3000, "exclude": True},
     }
     req = urllib.request.Request(
         BASE,
@@ -87,6 +90,16 @@ def call(model: str, system: str, user: str, key: str, max_tokens: int, temperat
             usage = data.get("usage", {})
             print(f"  [{model}] in={usage.get('prompt_tokens', '?')} out={usage.get('completion_tokens', '?')} "
                   f"cost=${usage.get('cost', 0)}")
+            if text is None:
+                # Reasoning-style models can spend the whole budget on hidden reasoning
+                # and return null content. Each null retry is PAID for, so escalate
+                # the cap up the ladder 2x then 4x and then give up (the reviewer
+                # path has a cheap fallback model; the builder path reports the loss).
+                if _retry_depth < 2:
+                    bumped = max_tokens * 2
+                    print(f"  [{model}] null content at {max_tokens} tokens, retrying with {bumped}")
+                    return call(model, system, user, key, bumped, temperature, _retry_depth=_retry_depth + 1)
+                fail(f"[{model}] returned no content even at {max_tokens} tokens")
             return text
         except urllib.error.HTTPError as e:
             detail = e.read().decode()[:200]
@@ -141,8 +154,10 @@ def write_files(files: list, out_dir: Path):
     for name, body in files:
         target = out_dir / name
         if not str(target.resolve()).startswith(str(out_dir.resolve())):
-            print(f"  skipped odd path {name}")
-            continue
+            # Keep the file instead of dropping it: flatten the path so nothing paid for is lost.
+            flat = re.sub(r"[^\w.-]+", "__", name)
+            target = out_dir / flat
+            print(f"  path outside {out_dir}, saved flattened as {flat}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(body, encoding="utf-8")
         print(f"  wrote {target}")
@@ -184,9 +199,10 @@ def cmd_review(args, key):
     if len(files) > MAX_REVIEW_CHARS:
         files = files[:MAX_REVIEW_CHARS] + "\n...(truncated)"
     user = f"TASK:\n{args.task}\n\nBUILT FILES:\n{files}"
-    review = call_reviewer(REVIEW_SYSTEM, user, key, 1000)
+    review = call_reviewer(REVIEW_SYSTEM, user, key, 3000)
     print("\n" + review + "\n")
     out = Path(args.out or "crew_out")
+    out.mkdir(parents=True, exist_ok=True)
     (out / f"review-round-{args.round or 1}.md").write_text(review, encoding="utf-8")
     return verdict(review)
 
@@ -215,7 +231,7 @@ def cmd_run(args, key):
 
         print(f"== reviewer (round {rnd}) ==")
         review_user = f"TASK:\n{args.task}\n\nBUILT FILES:\n{built_text}"
-        review = call_reviewer(REVIEW_SYSTEM, review_user, key, 1000)
+        review = call_reviewer(REVIEW_SYSTEM, review_user, key, 3000)
         (out / f"review-round-{rnd}.md").write_text(review, encoding="utf-8")
         print(review.strip().splitlines()[0] + f"  (full review: {out / f'review-round-{rnd}.md'})\n")
 

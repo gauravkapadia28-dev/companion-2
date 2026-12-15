@@ -1,5 +1,6 @@
 package com.companion2.module
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -60,16 +61,27 @@ data class SessionSnapshot(
 )
 
 /**
- * What a session leaves behind in the companion app. [summary] is one plain sentence or empty;
- * the counters are the only other fields the app may keep. Anything richer stays in the module.
+ * The digest the module may hand the main app: one coarse tone band plus one
+ * coarse emulation-status fact, nothing else (docs/digest-schema.md, v3).
+ * Owner intent 2025-12-15 (P19/B4): the main app may know that adult
+ * interactions were EMULATED — never the explicit words or details. All
+ * fields are aggregates over the unsent DIGEST-policy backlog, never
+ * per-session records. On the wire it is accepted only as one of the six
+ * canonical strings held by [LeakFilter]; there is no free text, timestamp,
+ * count, or identifier field.
  */
 @Serializable
-data class OutboundDigest(
-    val startedAt: Long,
-    val endedAt: Long,
-    val turns: Int,
-    val summary: String = "",
+data class DigestV3(
+    @SerialName("schema_version") val schemaVersion: Int,
+    @SerialName("closeness_band") val closenessBand: ClosenessBand,
+    @SerialName("adult_emulation") val adultEmulation: AdultEmulation,
 )
+
+@Serializable
+enum class ClosenessBand { COLDER, UNCHANGED, WARMER }
+
+@Serializable
+enum class AdultEmulation { NONE, EMULATED }
 
 val contractJson = Json {
     ignoreUnknownKeys = true
