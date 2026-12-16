@@ -18,8 +18,8 @@ class VariantScopingTest {
     @Test
     fun idMixup_variantASeesNoRowsOfVariantB() {
         val h = Harness()
-        val variantA = h.store.createVariant("A", OutboundBoundary.Policy.SEALED, h.clock())
-        val variantB = h.store.createVariant("B", OutboundBoundary.Policy.SEALED, h.clock())
+        val variantA = h.store.createVariant("A", h.clock())
+        val variantB = h.store.createVariant("B", h.clock())
 
         val sessionA = h.store.openSession(variantA.variantId, SessionRecord(variantId = variantA.variantId, startedAt = h.clock(), snapshotJson = "{}"))
         val sessionB = h.store.openSession(variantB.variantId, SessionRecord(variantId = variantB.variantId, startedAt = h.clock(), snapshotJson = "{}"))
@@ -27,8 +27,8 @@ class VariantScopingTest {
         h.store.addTurn(variantA.variantId, Turn(variantId = variantA.variantId, sessionId = sessionA, role = "user", text = "hi", at = h.clock()))
         h.store.addTurn(variantB.variantId, Turn(variantId = variantB.variantId, sessionId = sessionB, role = "user", text = "hello", at = h.clock()))
 
-        h.store.addOutcome(variantA.variantId, SessionOutcome(variantId = variantA.variantId, closenessStep = 1, stop = false, policy = OutboundBoundary.Policy.SEALED, createdAt = h.clock()))
-        h.store.addOutcome(variantB.variantId, SessionOutcome(variantId = variantB.variantId, closenessStep = -1, stop = true, policy = OutboundBoundary.Policy.SEALED, createdAt = h.clock()))
+        h.store.addOutcome(variantA.variantId, SessionOutcome(variantId = variantA.variantId, closenessStep = 1, stop = false, createdAt = h.clock()))
+        h.store.addOutcome(variantB.variantId, SessionOutcome(variantId = variantB.variantId, closenessStep = -1, stop = true, createdAt = h.clock()))
 
         h.store.put(variantA.variantId, "key", "valueA")
         h.store.put(variantB.variantId, "key", "valueB")
@@ -47,8 +47,8 @@ class VariantScopingTest {
     @Test
     fun concurrentVariantsDoNotShareBuffers() = kotlinx.coroutines.test.runTest {
         val h = Harness()
-        val variantA = h.store.createVariant("A", OutboundBoundary.Policy.SEALED, h.clock())
-        val variantB = h.store.createVariant("B", OutboundBoundary.Policy.SEALED, h.clock())
+        val variantA = h.store.createVariant("A", h.clock())
+        val variantB = h.store.createVariant("B", h.clock())
 
         val modelA = RecordingModel()
         val modelB = RecordingModel()
@@ -102,12 +102,11 @@ class VariantScopingTest {
         var hookInvoked = false
         h.store.onVariantContentKeyDestroyed = { hookInvoked = true }
 
-        val variant = h.store.createVariant("test", OutboundBoundary.Policy.SEALED, h.clock())
+        val variant = h.store.createVariant("test", h.clock())
         val session = h.store.openSession(variant.variantId, SessionRecord(variantId = variant.variantId, startedAt = h.clock(), snapshotJson = "{}"))
         h.store.addTurn(variant.variantId, Turn(variantId = variant.variantId, sessionId = session, role = "user", text = "hi", at = h.clock()))
-        h.store.addOutcome(variant.variantId, SessionOutcome(variantId = variant.variantId, closenessStep = 1, stop = false, policy = OutboundBoundary.Policy.SEALED, createdAt = h.clock()))
+        h.store.addOutcome(variant.variantId, SessionOutcome(variantId = variant.variantId, closenessStep = 1, stop = false, createdAt = h.clock()))
         h.store.put(variant.variantId, "key", "value")
-        h.store.setVariantCooldownMinutes(variant.variantId, 120)
 
         assertTrue(h.store.deleteVariant(variant.variantId))
         assertNull(h.store.variant(variant.variantId))
@@ -123,8 +122,7 @@ class VariantScopingTest {
     fun everyRepositoryCallRequiresVariantId() {
         val methods = ModuleStore::class.java.declaredMethods
         val variantCrudMethods = setOf(
-            "createVariant", "variants", "variant", "setVariantPolicy", 
-            "setVariantCooldownMinutes", "deleteVariant", "markVariantUsed"
+            "createVariant", "variants", "variant", "deleteVariant", "markVariantUsed"
         )
         methods.forEach { method ->
             if (!variantCrudMethods.contains(method.name)) {
@@ -156,7 +154,6 @@ class VariantScopingTest {
 
     private class FakePort : CompanionPort {
         override fun snapshot(now: Long): SessionSnapshot? = SessionSnapshot(takenAt = now)
-        override fun applyDigest(digest: DigestV3): Boolean = true
     }
 
     private class RecordingModel : ModelClient {

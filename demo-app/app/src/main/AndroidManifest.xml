@@ -1,17 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Package visibility (API 30+): needed to read com.companionapp's signing certificate. -->
+    <queries>
+        <package android:name="com.companionapp" />
+    </queries>
+
     <application
-        android:label="Companion Demo"
+        android:name="com.companion2.app.Companion2Application"
+        android:label="Companion 2"
+        android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
         <activity
-            android:name=".MainActivity"
+            android:name="com.companion2.app.MainActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+            The ONLY thing the companion app talks to. Explicit intents only (no intent
+            filter): callers must name this component. Every call is verified against
+            com.companionapp's pinned signing certificate before the payload is read.
+            There is no exported service, provider or receiver, and nothing is sent back
+            beyond the result code/extras of this activity.
+        -->
+        <activity
+            android:name="com.companion2.app.share.ReceiveCompanionActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 
 </manifest>
+

@@ -5,19 +5,15 @@ import java.util.concurrent.ConcurrentHashMap
 data class VariantRecord(
     val variantId: Long,
     val label: String?,
-    val outboundPolicy: OutboundBoundary.Policy,
-    val cooldownMinutes: Int = SessionManager.DEFAULT_COOLDOWN_MIN,
     val createdAt: Long,
     val lastUsedAt: Long,
 )
 
 interface ModuleStore {
     // Variant CRUD
-    fun createVariant(label: String?, policy: OutboundBoundary.Policy, at: Long): VariantRecord
+    fun createVariant(label: String?, at: Long): VariantRecord
     fun variants(): List<VariantRecord>
     fun variant(variantId: Long): VariantRecord?
-    fun setVariantPolicy(variantId: Long, policy: OutboundBoundary.Policy): Boolean
-    fun setVariantCooldownMinutes(variantId: Long, minutes: Int): Boolean
     fun deleteVariant(variantId: Long): Boolean
     fun markVariantUsed(variantId: Long, at: Long)
 
@@ -34,7 +30,6 @@ interface ModuleStore {
     // Outcomes
     fun addOutcome(variantId: Long, o: SessionOutcome): Long
     fun getOutcomes(variantId: Long): List<SessionOutcome>
-    fun markOutcomesSent(variantId: Long, sentAt: Long)
 
     // KV
     fun get(variantId: Long, key: String): String?
@@ -61,17 +56,16 @@ data class Turn(
 data class SessionOutcome(
     val id: Long = 0,
     val variantId: Long,
+    /** Colder/Same/Warmer rating as a step (-1/0/+1); internal to this app. */
     val closenessStep: Int,
+    /** Internal stop marker; never leaves this app. */
     val stop: Boolean,
     /**
-     * P19: latched only when adult interactions were actually emulated during
-     * the session — never on a request, mode selection, or textual assertion.
-     * Module-internal; crosses the boundary only folded into the coarse
-     * `adult_emulation` enum (docs/digest-schema.md v3).
+     * Latched only when adult interactions were actually emulated during the
+     * session — never on a request, mode selection, or textual assertion.
+     * Internal to this app; nothing folds or sends it anywhere.
      */
     val adultEmulated: Boolean = false,
-    val policy: OutboundBoundary.Policy,
-    val sentAt: Long? = null,
     val createdAt: Long
 )
 
@@ -90,28 +84,15 @@ class InMemoryModuleStore : ModuleStore {
     private var nextOutcomeId = 1L
     var onVariantContentKeyDestroyed: ((Long) -> Unit)? = null
 
-    @Synchronized override fun createVariant(label: String?, policy: OutboundBoundary.Policy, at: Long): VariantRecord {
+    @Synchronized override fun createVariant(label: String?, at: Long): VariantRecord {
         val id = nextVariantId++
-        val record = VariantRecord(id, label, policy, SessionManager.DEFAULT_COOLDOWN_MIN, at, at)
+        val record = VariantRecord(id, label, at, at)
         variants[id] = record
         return record
     }
 
     @Synchronized override fun variants() = variants.values.toList()
     @Synchronized override fun variant(variantId: Long) = variants[variantId]
-    @Synchronized override fun setVariantPolicy(variantId: Long, policy: OutboundBoundary.Policy): Boolean {
-        return variants[variantId]?.let {
-            variants[variantId] = it.copy(outboundPolicy = policy)
-            true
-        } ?: false
-    }
-
-    @Synchronized override fun setVariantCooldownMinutes(variantId: Long, minutes: Int): Boolean {
-        return variants[variantId]?.let {
-            variants[variantId] = it.copy(cooldownMinutes = minutes.coerceIn(60, 360))
-            true
-        } ?: false
-    }
 
     @Synchronized override fun deleteVariant(variantId: Long): Boolean {
         if (!variants.containsKey(variantId)) return false
@@ -167,14 +148,6 @@ class InMemoryModuleStore : ModuleStore {
     }
 
     @Synchronized override fun getOutcomes(variantId: Long) = outcomes[variantId]?.toList() ?: emptyList()
-
-    @Synchronized override fun markOutcomesSent(variantId: Long, sentAt: Long) {
-        outcomes[variantId]?.forEachIndexed { i, o ->
-            if (o.policy == OutboundBoundary.Policy.DIGEST && o.sentAt == null) {
-                outcomes[variantId]!![i] = o.copy(sentAt = sentAt)
-            }
-        }
-    }
 
     @Synchronized override fun get(variantId: Long, key: String) = kv[variantId to key]
     @Synchronized override fun put(variantId: Long, key: String, value: String?) {

@@ -66,7 +66,7 @@ class ModelPolicyTest {
     fun pinnedModelIsTheIdSentToTheModel() = runTest {
         val model = FakeModel()
         val store = InMemoryModuleStore()
-        store.createVariant(label = null, policy = OutboundBoundary.Policy.SEALED, at = 0)
+        store.createVariant(label = null, at = 0)
         val manager = harness(model, policy(pinned = "allowed-model"), store)
         val sessionId = manager.enter()
         manager.turn(sessionId, "test")
@@ -90,7 +90,7 @@ class ModelPolicyTest {
     fun monthlyCapRefusesSessionAndLeavesSpendUnchanged() {
         val policy = policy(pinned = "test", monthCap = 1.0)
         val store = InMemoryModuleStore()
-        store.createVariant(label = null, policy = OutboundBoundary.Policy.SEALED, at = 0)
+        store.createVariant(label = null, at = 0)
         store.put(1, monthKey, "1.01")
         val port = FakePort()
         val gate = AdultGate(store.gateStorage) { 0 }
@@ -119,7 +119,7 @@ class ModelPolicyTest {
         val policy = policy(pinned = "test", cap = 0.05)
         val model = FakeModel()
         val store = InMemoryModuleStore()
-        store.createVariant(label = null, policy = OutboundBoundary.Policy.SEALED, at = 0)
+        store.createVariant(label = null, at = 0)
         val manager = harness(model, policy, store)
         val sessionId = manager.enter()
         manager.turn(sessionId, "test")
@@ -135,7 +135,7 @@ class ModelPolicyTest {
         val policy = policy(pinned = "test", cap = 0.05)
         val model = FakeModel()
         val store = InMemoryModuleStore()
-        store.createVariant(label = null, policy = OutboundBoundary.Policy.SEALED, at = 0)
+        store.createVariant(label = null, at = 0)
         val manager = harness(model, policy, store)
         val sessionId = manager.enter()
         manager.turn(sessionId, "one")
@@ -152,7 +152,7 @@ class ModelPolicyTest {
         val policy = policy(pinned = "test", cap = 0.06)
         val model = FakeModel()
         val store = InMemoryModuleStore()
-        store.createVariant(label = null, policy = OutboundBoundary.Policy.SEALED, at = 0)
+        store.createVariant(label = null, at = 0)
         val manager = harness(model, policy, store)
         val sessionId = manager.enter()
         manager.turn(sessionId, "one")
@@ -173,7 +173,7 @@ class ModelPolicyTest {
             }
         }
         val store = InMemoryModuleStore()
-        store.createVariant(label = null, policy = OutboundBoundary.Policy.SEALED, at = 0)
+        store.createVariant(label = null, at = 0)
         val manager = harness(unknownModel, policy(pinned = "test"), store)
         val sessionId = manager.enter()
         val reply = manager.turn(sessionId, "one")
@@ -190,7 +190,7 @@ class ModelPolicyTest {
         val policy = policy(pinned = "test", cap = 0.05)
         val model = FakeModel()
         val store = InMemoryModuleStore()
-        store.createVariant(label = null, policy = OutboundBoundary.Policy.SEALED, at = 0)
+        store.createVariant(label = null, at = 0)
         val manager = harness(model, policy, store)
         val sessionId = manager.enter()
         manager.turn(sessionId, "one")
@@ -208,7 +208,7 @@ class ModelPolicyTest {
     fun monthRolloverBooksEachTurnInItsOwnSlice() = runTest {
         val model = FakeModel()
         val store = InMemoryModuleStore()
-        store.createVariant(label = null, policy = OutboundBoundary.Policy.SEALED, at = 0)
+        store.createVariant(label = null, at = 0)
         val gate = AdultGate(store.gateStorage) { 0 }
         val start = 1767225599000L // 2025-12-31T23:59:59Z
         gate.confirmAdult(at = start)
@@ -240,7 +240,7 @@ class ModelPolicyTest {
         val policy = policy(pinned = "test", cap = 10.0, monthCap = 0.049)
         val model = FakeModel()
         val store = InMemoryModuleStore()
-        store.createVariant(label = null, policy = OutboundBoundary.Policy.SEALED, at = 0)
+        store.createVariant(label = null, at = 0)
         val manager = harness(model, policy, store)
         val sessionId = manager.enter()
         manager.turn(sessionId, "one")
@@ -255,8 +255,8 @@ class ModelPolicyTest {
         // that intent so it is not mistaken for an isolation bug.
         val model = FakeModel()
         val store = InMemoryModuleStore()
-        store.createVariant(label = null, policy = OutboundBoundary.Policy.SEALED, at = 0)
-        store.createVariant(label = null, policy = OutboundBoundary.Policy.SEALED, at = 0)
+        store.createVariant(label = null, at = 0)
+        store.createVariant(label = null, at = 0)
         val gate = AdultGate(store.gateStorage) { 0 }
         gate.confirmAdult(at = 0)
         gate.unlock(at = 0)
@@ -367,7 +367,7 @@ class ModelPolicyTest {
     private fun spendHarness(policy: ModelPolicy): Pair<SessionManager, FakeModel> {
         val model = FakeModel()
         val store = InMemoryModuleStore()
-        store.createVariant(label = null, policy = OutboundBoundary.Policy.SEALED, at = 0)
+        store.createVariant(label = null, at = 0)
         return harness(model, policy, store) to model
     }
 

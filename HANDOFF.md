@@ -372,3 +372,37 @@ writes on a deleted variant recreated its file — now guarded by exists() check
 on every mutating store operation, with regression tests. All five audits closed
 with quoted-line evidence (audit texts: scripts/crew_out/audit-*). Suites green,
 APK rebuilt. Session spend ~$0.11; project total ~$1.55 of the $6.00 envelope.
+
+## Session addendum (2026-12-16): one-way split — companion-2 is now the app
+
+companion-app now shares the character ONE WAY (explicit-intent startActivityForResult to
+`com.companion2.app.share.ReceiveCompanionActivity`, caller must be `com.companionapp` signed
+with SHA-256 `89f2805f3fbc4e55ac7b1e08268fba0199cf705ea88ecdfd84316f4913558f33`) and has removed
+its privatechat screens/runtime/storage, vendored module, digest and Import/Sync pull. Everything
+the module did now lives here:
+
+- `module/.../Intake.kt` (replaces ImportSync.kt): strict `SnapshotIntake` (256 KiB cap, strict
+  JSON, unknown keys rejected, optional `schema_version` must be 1, optional `companion_id`),
+  `CompanionIntake` (single-slot SEND/UPDATE → Stored/Duplicate/Rejected), `EntryStore`/
+  `PluginEntry` (`updateSnapshot` now takes source), `StoredSnapshotPort`.
+- Digest era retired: LeakFilter, OutboundBoundary, DigestV3/ClosenessBand/AdultEmulation,
+  foldDigest, approver/cooldown, `CompanionPort.applyDigest`, variant outboundPolicy/cooldown,
+  `SessionOutcome.policy`/`sentAt` removed. `ClosenessRating` (Colder/Same/Warmer) added; the
+  rating is recorded on the outcome only — nothing leaves the app.
+- `demo-app` is the real app: applicationId/namespace `com.companion2.app`, label "Companion 2",
+  includes `:module` (projectDir ../module), release signingConfig reading
+  `E:\Downloads\companion-2-main\secrets\companion2-release.properties` (keystore OUTSIDE both
+  repos; release cert SHA-256 `e4892f52b3dffd00ffd7895fddd3dcea0d7308eb41f8e2cdc867ffaa4ee284d6`),
+  `allowBackup=false`, `<queries package com.companionapp>`, exported ReceiveCompanionActivity
+  (explicit intents only, no intent filter). New code under `com.companion2.app.*`:
+  `share/ShareContract.kt`, `share/CallerVerifier.kt`, `share/ReceiveCompanionActivity.kt`,
+  `privatechat/ModuleKeystore.kt` (vault codec + KeyVault), `privatechat/PrivateStorage.kt`
+  (PrivateModuleStore/PrivateGateStorage/PrivateEntryStore), `privatechat/PrivateRuntime.kt`,
+  `ui/Companion2Root.kt` + `ui/Screens.kt` (home, 18+ gate, variants, chat with Colder/Same/
+  Warmer exit rating, settings: key/prompt/pinned model+caps), bundled
+  `assets/companion2/session_system.txt`. Prototype `com.companion2.demo.*` files left in place,
+  not wired into the launcher.
+- Tests: module suite 9 suites / 89 tests green (`./gradlew :module:test`); app debug + signed
+  release APK built (`demo-app/app/build/outputs/apk/release/app-release.apk`).
+- Contract for companion-app: `docs/intake-contract.md`. Still to do on a device: SEND → OK,
+  repeat SEND → DUPLICATE, UPDATE → OK, foreign caller/signature → REJECTED.

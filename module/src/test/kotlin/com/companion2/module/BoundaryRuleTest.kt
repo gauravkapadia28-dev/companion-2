@@ -47,11 +47,14 @@ class BoundaryRuleTest {
     }
 
     @Test
-    fun contractRule_digestTypeHasNoTextFields() {
-        val digestClass = DigestV3::class.java
-        val forbiddenTypes = setOf(String::class.java, CharSequence::class.java, ByteArray::class.java)
-        digestClass.declaredFields.forEach { field ->
-            assertTrue(!forbiddenTypes.contains(field.type), "DigestV3 contains forbidden field ${field.name} of type ${field.type}")
-        }
+    fun contractRule_noOutboundChannelTypesExist() {
+        // The one-way split retired the digest: the module has no outbound type at all.
+        listOf("com.companion2.module.DigestV3", "com.companion2.module.OutboundBoundary", "com.companion2.module.LeakFilter")
+            .forEach { name ->
+                assertTrue(
+                    runCatching { Class.forName(name) }.isFailure,
+                    "outbound digest type must not exist: $name",
+                )
+            }
     }
 }

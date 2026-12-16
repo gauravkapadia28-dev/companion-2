@@ -59,7 +59,7 @@ class GateLapseTest {
             prompts = PromptPack { null },
             model = FakeModel(),
             clock = { now },
-            variantId = store.createVariant(label = null, policy = OutboundBoundary.Policy.SEALED, at = 0).variantId
+            variantId = store.createVariant(label = null, at = 0).variantId
         )
         manager.enter()
         assertEquals(1, port.snapshotCount)

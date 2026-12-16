@@ -12,5 +12,7 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "companion-demo"
+rootProject.name = "companion-2"
 include(":app")
+include(":module")
+project(":module").projectDir = file("../module")

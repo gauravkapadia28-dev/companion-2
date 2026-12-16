@@ -5,34 +5,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-internal fun foldDigest(outcomes: List<SessionOutcome>): DigestV3? {
-    val digestOutcomes = outcomes.filter { it.policy == OutboundBoundary.Policy.DIGEST && it.sentAt == null }
-    if (digestOutcomes.isEmpty()) return null
-
-    // Owner verdict 2025-12-15 (R15, final): stop outcomes fold by their
-    // closenessStep like any other outcome. The stop fact itself never
-    // crosses the boundary — there is no stop field in DigestV3.
-    // Summed in Long: Int overflow must never flip the band's sign
-    // (red-team finding, P19 session).
-    val sum = digestOutcomes.sumOf { it.closenessStep.toLong() }
-    val band = when {
-        sum > 0 -> ClosenessBand.WARMER
-        sum < 0 -> ClosenessBand.COLDER
-        else -> ClosenessBand.UNCHANGED
-    }
-
-    // P19: the coarse emulation status is the OR of the per-session execution
-    // markers over the same backlog — latched only on actual execution, never
-    // on a request or a mode selection. It never changes band or eligibility.
-    val emulated = digestOutcomes.any { it.adultEmulated }
-
-    return DigestV3(
-        schemaVersion = 3,
-        closenessBand = band,
-        adultEmulation = if (emulated) AdultEmulation.EMULATED else AdultEmulation.NONE
-    )
-}
-
 class SessionManager(
     private val port: CompanionPort,
     private val store: ModuleStore,
@@ -43,12 +15,6 @@ class SessionManager(
     private val policy: ModelPolicy = ModelPolicy.DEFAULT,
     private val config: ModuleConfig = ModuleConfig(),
     private val variantId: Long,
-    /**
-     * Per-crossing approval gate (owner decision 7). The module UI MUST inject
-     * the real per-crossing approval prompt; this default exists so a
-     * misconfigured module fails CLOSED (no digest crosses), not open.
-     */
-    var approver: (DigestV3) -> Boolean = { false }
 ) {
     fun enter(now: Long = clock()): Long {
         gate.requireOpen(now)
@@ -77,11 +43,7 @@ class SessionManager(
      *   lock error. Nothing is written: no user turn, no companion turn, no
      *   store mutation, no model call. The session remains open in the store
      *   but is unusable until the gate re-opens.
-     * - A session open across a lapse does NOT auto-close and does NOT emit
-     *   anything. [exit] on it still runs the normal outbound rules
-     *   (fold -> cooldown -> approver), and the stop-bypass applies ONLY to an
-     *   explicit user stop passed by the caller. A gate lapse or error must
-     *   never produce a digest by itself.
+     * - A session open across a lapse does NOT auto-close and sends nothing.
      *
      * A session whose `endedAt` is already set is rejected with an error and
      * nothing is written.
@@ -155,26 +117,11 @@ class SessionManager(
     }
 
     /**
-     * Closes the session and runs the outbound rules (fold -> cooldown ->
-     * approver). Deliberately does NOT consult the gate: a session open across
-     * a gate lapse still closes normally, and a lapse or error must never
-     * produce a digest by itself.
-     *
-     * Owner verdict 2025-12-15 (R15, final): a stop is MODULE-INTERNAL only.
-     * The [stop] flag is recorded on the outcome (the module's own UI may
-     * know) but triggers no special emission: a stop-driven close emits only
-     * through the ordinary rules — the same fold, the same cooldown, the same
-     * approval tap, and a digest that carries no stop fact.
-     *
-     * P19: [adultEmulated] latches the coarse emulation marker for this
-     * session's outcome. It MUST be set only when adult interactions were
-     * actually emulated during the session — never on a request, a mode
-     * selection, or a textual assertion. It folds (OR) into the digest's
-     * `adult_emulation` enum and changes nothing else: not the band, not the
-     * gate, not eligibility. TRUST LEVEL: like [closenessStep] and [stop],
-     * this is a caller-asserted module-internal fact — the enforcement
-     * boundary is the module's own UI, not this signature (red-team
-     * finding, P19 session; see threat-model residual).
+     * Closes the session and records its outcome — the Colder/Same/Warmer
+     * rating ([closenessStep]), an internal [stop] marker and the internal
+     * [adultEmulated] latch. Nothing leaves this app: the one-way split has no
+     * outbound channel at all, and [exit] deliberately does NOT consult the
+     * gate, so a session open across a lapse still closes normally.
      */
     fun exit(
         sessionId: Long,
@@ -184,9 +131,8 @@ class SessionManager(
         now: Long = clock()
     ) {
         val session = store.session(variantId, sessionId) ?: error("no session $sessionId")
-        // Exit-side lifecycle guard (completes P12's turn-level rejection):
-        // an already-closed session is never closed again — no endedAt
-        // overwrite, no duplicate outcome, no second digest.
+        // Exit-side lifecycle guard: an already-closed session is never closed
+        // again — no endedAt overwrite, no duplicate outcome.
         check(session.endedAt == null) { "session $sessionId has already ended" }
         store.closeSession(variantId, sessionId, now)
 
@@ -195,57 +141,9 @@ class SessionManager(
             closenessStep = closenessStep,
             stop = stop,
             adultEmulated = adultEmulated,
-            policy = OutboundBoundary(store.variant(variantId)?.outboundPolicy ?: OutboundBoundary.Policy.SEALED).policy,
             createdAt = now
         )
         store.addOutcome(variantId, outcome)
-
-        val digest = foldDigest(store.getOutcomes(variantId))
-        if (digest != null && shouldEmitDigest(now, digest)) {
-            val serialized = contractJson.encodeToString(DigestV3.serializer(), digest)
-            val parsed = LeakFilter.parse(serialized)
-                ?: error("LeakFilter rejected our own digest; never emit a non-canonical byte")
-            OutboundBoundary(store.variant(variantId)?.outboundPolicy ?: OutboundBoundary.Policy.SEALED).outbound(parsed)?.let { accepted ->
-                if (port.applyDigest(accepted)) {
-                    store.markOutcomesSent(variantId, now)
-                    store.put(variantId, KEY_LAST_ACCEPTED, now.toString())
-                }
-            }
-        }
-    }
-
-    /**
-     * Emission rules (docs/digest-schema.md section 3; owner verdict
-     * 2025-12-15 removed the stop-bypass — a stop is module-internal and
-     * never accelerates or gates an emission):
-     * - Every emission (INCLUDING the first-ever exit, which skips the
-     *   cooldown but is still a crossing) requires [approver] to return true.
-     *   Refusal keeps the backlog silently for a later close.
-     */
-    private fun shouldEmitDigest(now: Long, digest: DigestV3): Boolean {
-        val lastAccepted = store.get(variantId, KEY_LAST_ACCEPTED)?.toLongOrNull()
-        val cooldownMs = getCooldownMs()
-
-        if (lastAccepted != null && now - lastAccepted < cooldownMs) {
-            return false
-        }
-
-        return approver(digest)
-    }
-
-    internal fun getCooldownMs(): Long {
-        val minutes = store.variant(variantId)?.cooldownMinutes ?: DEFAULT_COOLDOWN_MIN
-        return minutes.coerceIn(MIN_COOLDOWN_MIN, MAX_COOLDOWN_MIN) * 60_000L
-    }
-
-    /**
-     * Sets the digest cooldown for the variant this manager is BOUND to. There
-     * is deliberately no variantId parameter: a manager must not mutate
-     * another variant's settings. Cross-variant administration belongs on
-     * [ModuleStore.setVariantCooldownMinutes], which is the only other path.
-     */
-    fun setDigestCooldownMinutes(minutes: Int) {
-        store.setVariantCooldownMinutes(variantId, minutes)
     }
 
     fun spendUsd(): Double = store.get(variantId, KEY_SPEND)?.toDoubleOrNull() ?: 0.0
@@ -328,10 +226,6 @@ class SessionManager(
         const val ROLE_USER = "user"
         const val ROLE_COMPANION = "companion"
         const val KEY_SPEND = "spend.totalUsd"
-        const val KEY_LAST_ACCEPTED = "digest.lastAcceptedAt"
-        const val MIN_COOLDOWN_MIN = 60
-        const val MAX_COOLDOWN_MIN = 360
-        const val DEFAULT_COOLDOWN_MIN = 360
 
         /** Persisted per-session spend; the per-session cap reads this back. */
         fun sessionSpendKey(sessionId: Long) = "spend.session.$sessionId"

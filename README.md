@@ -1,58 +1,68 @@
-# Companion 2 — the private module
+# Companion 2 — the private companion app
 
-A separate module for the companion app (`gauravkapadia28-dev/companion-app`) that holds a private,
-adult mode with the same companion. It is built and maintained independently of the companion app's
-own pipeline, and it is the only place where this mode's content lives.
-
-## What connects to what
+The private, adult mode for the companion app (`gauravkapadia28-dev/companion-app`), now a
+standalone app of its own (`com.companion2.app`). The split is strictly ONE-WAY:
 
 ```
-companion app                          companion-2 (this repo)
-┌──────────────────────┐    read       ┌──────────────────────────────┐
-│ IntimacyBridge       │──────────────▶│ CompanionPort → SessionManager│
-│ (CharacterCard,      │               │   ├─ AdultGate                │
-│  Memory, Store)      │◀──────────────│   ├─ PromptPack (user files) │
-└──────────────────────┘  digest only  │   ├─ ModelClient (OpenRouter)│
-       ▲                               │   └─ OutboundBoundary        │
-       │ never written to              └──────────────────────────────┘
+companion app (com.companionapp)              companion-2 (this repo / com.companion2.app)
+┌──────────────────────────┐  user taps Send   ┌────────────────────────────────────────────┐
+│ IntimacyBridge           │  / Update         │ ReceiveCompanionActivity                   │
+│  snapshotJson (payload)  │ ────────────────▶ │  ├─ caller + pinned-cert check             │
+│  (persona, relationship, │  explicit intent  │  ├─ strict SnapshotIntake (size/schema)    │
+│   40 memories, 20 lines) │  startActivity-   │  └─ CompanionIntake → encrypted EntryStore │
+└──────────────────────────┘   ForResult       │ StoredSnapshotPort → SessionManager        │
+        ▲                                       │  ├─ AdultGate (18+, 30-day lapse)          │
+        │ only an activity result               │  ├─ PromptPack (bundled/override prompt)   │
+        │ (OK / DUPLICATE / REJECTED)           │  ├─ OpenRouterClient (own key, own caps)   │
+        │ — no digest, no pull, no service      │  └─ PrivateModuleStore (variants, chats)   │
+┌──────────────────────────┐                    └────────────────────────────────────────────┘
+│ NOTHING else comes back  │
+└──────────────────────────┘
 ```
 
-- **Variants.** The module manages alternate private personas ("variants") of
-  the one companion inherited from the main app. Each variant has its own
-  session data, its own memories, and its own outbound policy: `SEALED`
-  (nothing crosses), `DIGEST` (the digest, nothing else), or `NONE`. The main
-  app never sees variant ids, labels, or policies. Isolation rules:
-  [docs/variant-isolation.md](docs/variant-isolation.md).
-- **Reads are one-shot.** A session opens by taking a `SessionSnapshot` through the port (persona,
-  relationship state, chosen memories, a capped transcript tail). Nothing reads the companion again
-  until the next session opens. Shapes and rules: [docs/contract.md](docs/contract.md).
-- **Writes are bounded.** The default outbound policy is `SEALED`: the companion is told nothing.
-  `DIGEST` allows one structured digest per ISO week (week-folded, no free text, no timestamps,
-  accepted only as one of four canonical byte strings) validated by `LeakFilter`, a compiled-code
-  allowlist that no configuration can weaken. Schema:
-  [docs/digest-schema.md](docs/digest-schema.md). Filter: [docs/leakfilter.md](docs/leakfilter.md).
-- **Storage is separate.** Session turns live only in the module's `ModuleStore`, per variant,
-  credential-encrypted, with per-variant Keystore-wrapped keys; deleting a variant is a
-  crypto-shred. The companion app's SQLite store never sees them.
-- **The gate.** No session opens until the user has confirmed once that they are an adult; the
-  unlock lapses after thirty days. The confirmations live in the module's own store. The gate is
-  an intent gate, not a security control (see [docs/threat-model.md](docs/threat-model.md)).
-- **Prompts are not shipped here.** The module carries no prompt text: `PromptPack` loads
-  `session_system.txt` from wherever the app configures it, and refuses to run without it. The
-  private voice belongs to whoever configures the module, not to this repository.
-- **Its own model and key.** Calls go through OpenRouter only — never vendor-direct — with a
-  module-owned Keystore-backed key and spend record; the companion app's key, cap and cost log are
-  untouched. v1 pins one vetted model; auto-rotation is built but off.
+What lives here now (everything the old in-process module + privatechat integration did):
 
-## Building
+- **Receive path.** One exported activity, explicit intents only. Rejects any caller that is
+  not `com.companionapp` signed with the pinned SHA-256. Payload is untrusted input: byte cap,
+  strict JSON, field bounds. Returns OK / DUPLICATE / REJECTED(reason); an Update replaces the
+  stored snapshot-derived fields only. Full contract: [docs/intake-contract.md](docs/intake-contract.md).
+- **Private chat + screens** (`demo-app/`, Compose): home, 18+ gate, variants, private chat
+  with the exit **Colder / Same / Warmer** rating, settings (OpenRouter key, system prompt,
+  pinned model + spend caps).
+- **Variants.** Alternate private personas of the one shared companion; each has its own
+  encrypted sessions, turns, ratings. Delete = crypto-shred (per-variant AndroidKeyStore keys,
+  encrypted files in `noBackupFilesDir`, `allowBackup=false`).
+- **Its own model and key.** OpenRouter only, app-owned Keystore-backed key, pinned model
+  (`ModelPolicy.DEFAULT`), per-session and monthly spend caps enforced by `SessionManager`.
+- **One-way by construction.** The outbound digest machinery (LeakFilter, OutboundBoundary,
+  DigestV3, cooldown/approval, `CompanionPort.applyDigest`) and the Import/Sync pull path were
+  removed; the module has no outbound channel type at all (pinned by `BoundaryRuleTest`).
 
-`./gradlew :module:test` runs without an Android SDK. CI runs it on every push (see
-`.github/workflows/test.yml`).
+## Layout
 
-## The app-side bridge
+- `module/` — pure-JVM engine (no Android imports, enforced by ArchUnit): `SnapshotIntake` +
+  `CompanionIntake` + `EntryStore` (`Intake.kt`), `SessionManager`, `AdultGate`, `ModuleStore`,
+  `OpenRouterClient`, `ModelPolicy`, `PromptPack`, `StoredSnapshotPort`.
+- `demo-app/` — the Android app (`com.companion2.app`), its own Gradle build; includes `:module`
+  via `projectDir = ../module`. New code lives under `com.companion2.app.*`
+  (`share/ReceiveCompanionActivity.kt`, `privatechat/PrivateRuntime.kt`, `privatechat/PrivateStorage.kt`,
+  `privatechat/ModuleKeystore.kt`, `ui/Screens.kt`). The old prototype screens under
+  `com.companion2.demo.*` are kept in place (owner decision) but are not part of the app flow.
 
-The companion repo gains one file, `core/src/main/kotlin/com/companionapp/core/IntimacyBridge.kt`,
-which implements the port from its own types (`CharacterCard`, `Memory`, `Store`) and applies a
-digest only as the contract allows. The wiring is one-way by *enforcement* — a build-time
-dependency rule plus the JVM contract suite prove it, since the module runs in the same process:
-the bridge hands over a frozen snapshot and accepts at most one digest; nothing else crosses.
+## Building and testing
+
+- Module tests (no Android SDK needed; CI runs this on every push):
+  `./gradlew :module:test` — 9 suites / 89 tests.
+- App build: `cd demo-app && ./gradlew :app:assembleDebug :app:assembleRelease` (JDK 17).
+- Release signing: keystore and `companion2-release.properties` live OUTSIDE both repos at
+  `E:\Downloads\companion-2-main\secrets\`; the Gradle build reads them from there and skips
+  release signing when absent. Release certificate SHA-256:
+  `e4892f52b3dffd00ffd7895fddd3dcea0d7308eb41f8e2cdc867ffaa4ee284d6`.
+
+## Historical docs
+
+`docs/contract.md`, `docs/digest-schema.md`, `docs/leakfilter.md`, `docs/variant-isolation.md`,
+`docs/threat-model.md` and `docs/integration-test-plan.md` describe the retired in-process
+bridge + digest design and are kept for history. The current contract is
+[docs/intake-contract.md](docs/intake-contract.md).
+

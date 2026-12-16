@@ -10,16 +10,13 @@ import kotlin.test.assertFailsWith
 
 class SpendCapTest {
 
-    private class Harness(
-        policy: OutboundBoundary.Policy,
-        startMs: Long = 0,
-    ) {
+    private class Harness(startMs: Long = 0) {
         val store = InMemoryModuleStore()
         val port = FakePort()
         val model = FakeModel()
         var nowMs: Long = startMs
         val gate = AdultGate(store.gateStorage) { nowMs }
-        val variant = store.createVariant(label = null, policy = policy, at = startMs)
+        val variant = store.createVariant(label = null, at = startMs)
         val manager = SessionManager(
             port = port,
             store = store,
@@ -30,7 +27,6 @@ class SpendCapTest {
             model = model,
             clock = { nowMs },
             variantId = variant.variantId,
-            approver = { true }
         )
 
         init {
@@ -45,7 +41,7 @@ class SpendCapTest {
 
     @Test
     fun unparseableMonthlySpendFailsClosed() = runTest {
-        val h = Harness(OutboundBoundary.Policy.SEALED)
+        val h = Harness()
         val id = h.manager.enter()
         h.store.put(h.variant.variantId, monthKey(h.nowMs), "not-a-number")
 
@@ -56,7 +52,7 @@ class SpendCapTest {
 
     @Test
     fun monthlySpendExactlyAtCapRefusesTurn() = runTest {
-        val h = Harness(OutboundBoundary.Policy.SEALED)
+        val h = Harness()
         val id = h.manager.enter()
         val cap = ModelPolicy.DEFAULT.monthlyBudgetCapUsd
         h.store.put(h.variant.variantId, monthKey(h.nowMs), cap.toString())

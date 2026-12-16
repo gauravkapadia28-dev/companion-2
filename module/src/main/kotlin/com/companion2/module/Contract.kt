@@ -1,14 +1,12 @@
 package com.companion2.module
 
-import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
  * The shapes the companion app hands over. They are the module's whole view of the companion:
- * a snapshot at the moment a session starts, never a live handle into the app's stores.
- * The app side builds these from its own types (see docs/contract.md); nothing here writes
- * back into the companion except what the outbound boundary lets through.
+ * a frozen snapshot shared one way when the owner taps Send/Update in the companion app,
+ * never a live handle into its stores. Nothing here ever writes back into the companion app.
  */
 
 @Serializable
@@ -70,18 +68,24 @@ data class SessionSnapshot(
  * canonical strings held by [LeakFilter]; there is no free text, timestamp,
  * count, or identifier field.
  */
-@Serializable
-data class DigestV3(
-    @SerialName("schema_version") val schemaVersion: Int,
-    @SerialName("closeness_band") val closenessBand: ClosenessBand,
-    @SerialName("adult_emulation") val adultEmulation: AdultEmulation,
-)
+/**
+ * The Colder / Same / Warmer rating the person taps when a private session ends.
+ * It is an INTERNAL fact of this app only: it is recorded on the session outcome
+ * and never leaves the app (the one-way split retired the old outbound digest).
+ */
+enum class ClosenessRating(val step: Int) {
+    COLDER(-1),
+    SAME(0),
+    WARMER(1);
 
-@Serializable
-enum class ClosenessBand { COLDER, UNCHANGED, WARMER }
-
-@Serializable
-enum class AdultEmulation { NONE, EMULATED }
+    companion object {
+        fun fromStep(step: Int): ClosenessRating = when {
+            step < 0 -> COLDER
+            step > 0 -> WARMER
+            else -> SAME
+        }
+    }
+}
 
 val contractJson = Json {
     ignoreUnknownKeys = true
