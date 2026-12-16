@@ -62,6 +62,39 @@ P8-P16 (main-app repo) and should NOT wait for the Android integration phase.
 After each prompt completes, flip its status here to `done` and note anything
 the next prompt must know.
 
+## Chat experience prompts (2026-12-16, chat-experience upgrade; act-mode build set)
+
+Detailed plan: consultant brief + `crew.py plan` outputs under `scripts/crew_out/chat-experience/`.
+These prompts make the private chat feel like a single-character Character.AI / JanitorAI chat.
+NEVER touch the one-way bridge: `module/.../Intake.kt`, `CompanionPort.kt`, `Contract.kt` snapshot
+types/`contractJson`, `demo-app/.../share/*`, the manifest receive activity/`<queries>`, 
+`docs/intake-contract.md`, and the wording of `assets/companion2/session_system.txt`.
+Build via `python crew.py build <prompt text> --file <existing files> --out crew_out/chat/<id>`,
+copy the staged files into the repo, then run `./gradlew :module:test` (repo root) and
+`cd demo-app && ./gradlew :app:assembleDebug` (or `:app:testDebugUnitTest`).
+Tool note: `crew.py plan` on large inputs burns its 3000-token cap on hidden reasoning and
+length-stops — keep planner tasks small with a strict output line format.
+
+| # | Prompt file | Target | Status |
+|---|---|---|---|
+| CHAT-00 | chat-00-model-id.md | module ModelPolicy pinned model id | done (crew build 1 round; `deepseek/deepseek-chat` + guard test; `:module:test` green) |
+| CHAT-01 | chat-01-turns.md | module ModelClient + Session.turn role messages | done (crew build 1 round; `ChatMessage(role, content)`; rolling window 24 turns/6000 chars; turns recorded after reply) |
+| CHAT-02a | chat-02a-turns-tests.md | SessionTest + VariantScopingTest | done (crew build 1 round; role-tagged + window + failure-writes-nothing tests) |
+| CHAT-02b | chat-02b-model-tests.md | ModelPolicyTest + ModelClientTest | done (crew build 1 round; ChatMessage call sites + role-order payload test) |
+| CHAT-03 | chat-03-store-ops.md | ModuleStore + PrivateModuleStore ops | done (crew build 1 round; editTurn/deleteTurn/deleteSession, variant-scoped + existence guards, outcomes untouched) |
+| CHAT-04 | chat-04-session-actions.md | SessionManager actions | done (crew build 1 round; ensureGreeting/regenerate/editUserTurn/deleteTurn/deleteSession/clearUnknownCost/monthSpendUsd/gen settings; kv keys `greeting`, `gen.temperature`, `gen.maxTokens` are variant-scoped; bounded {{history}} from window) |
+| CHAT-05 | chat-05-actions-tests.md | ChatActionsTest | done (crew build 1 round; 12 tests) |
+| CHAT-06 | chat-06-memory.md | PromptPack + private memory | done (crew build 1 round; `memorySummary` template; `summarizeSession` fail-soft; `KEY_PRIVATE_MEMORY` JSON list cap 8; rendered under `{{memories}}`) |
+| CHAT-07 | chat-07-memory-tests.md | PrivateMemoryTest | done (crew build 1 round; 9 tests) |
+| CHAT-08 | chat-08-app-runtime.md | PrivateRuntime + memory_summary asset | done (crew build 1 round) |
+| CHAT-09 | chat-09-chat-ux.md | ChatScreen UX | done (crew build 2 calls: first truncated at 16000 visible -> retried with `--max-tokens 32000`) |
+| CHAT-10 | chat-10-sessions-ui.md | sessions list + new chat + read-only | done (crew build 1 round; Screens.kt + Companion2Root.kt) |
+| CHAT-11 | chat-11-card-settings-ui.md | character card + spend + errors + clear cost | done (crew build 1 round) |
+
+Verification after the whole set: `:module:test` 11 suites / 115 tests green; `:app:testDebugUnitTest` 5 green;
+`:app:assembleDebug` green. Build helper used for quoting-safe crew builds: `scripts/crew_out/chat/_build_runner.py`
+(prompt file + out dir + `--file`/`--max-tokens`).
+
 ## Out of scope for all prompts (do not expand them)
 
 - Keystore/CE-storage/backup-exclusion work — deferred to the Android

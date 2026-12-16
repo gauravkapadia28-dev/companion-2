@@ -70,18 +70,22 @@ class PrivateRuntime(private val context: Context) {
 
     fun hasModelKey(): Boolean = modelKeyVault().hasKey()
 
-    fun promptPack(): PromptPack = PromptPack { name ->
-        if (name == SYSTEM_PROMPT_FILE) systemPrompt() else null
+    fun promptPack(): PromptPack = PromptPack { name -> promptText(name) }
+
+    /**
+     * Resolves a bundled prompt template by name: the files-dir override wins, then the
+     * asset under companion2/, else null.
+     */
+    private fun promptText(name: String): String? {
+        val f = File(privateStoreDir(context), name)
+        if (f.isFile) return runCatching { f.readText() }.getOrNull()
+        return runCatching {
+            context.assets.open("companion2/$name").bufferedReader().use { it.readText() }
+        }.getOrNull()
     }
 
     /** The bundled default prompt (owner-editable in Settings); files-dir override wins. */
-    fun systemPrompt(): String? {
-        val f = systemPromptFile()
-        if (f.isFile) return runCatching { f.readText() }.getOrNull()
-        return runCatching {
-            context.assets.open("companion2/$SYSTEM_PROMPT_FILE").bufferedReader().use { it.readText() }
-        }.getOrNull()
-    }
+    fun systemPrompt(): String? = promptText(SYSTEM_PROMPT_FILE)
 
     fun saveSystemPrompt(text: String) {
         val f = systemPromptFile()
@@ -110,5 +114,6 @@ class PrivateRuntime(private val context: Context) {
 
     companion object {
         const val SYSTEM_PROMPT_FILE = "session_system.txt"
+        const val MEMORY_SUMMARY_FILE = "memory_summary.txt"
     }
 }

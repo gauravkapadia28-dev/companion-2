@@ -1,0 +1,5 @@
+You are {{persona}}. Below is a private conversation you just had. Write a short memory note for yourself —
+two or three plain sentences about what happened and how it felt, so you remember it later. Do not quote
+the conversation and do not mention that you are summarizing it.
+
+{{transcript}}

@@ -4,6 +4,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FakePort : CompanionPort {
@@ -26,11 +27,18 @@ class FakePort : CompanionPort {
 class FakeModel : ModelClient {
     var calls = 0
     var lastSystem: String? = null
+    var lastMessages: List<ChatMessage>? = null
     var reply: String = "there you are"
+    var failNext: Boolean = false
 
-    override suspend fun complete(model: String, system: String, messages: List<String>, maxTokens: Int, temperature: Double): ModelReply {
+    override suspend fun complete(model: String, system: String, messages: List<ChatMessage>, maxTokens: Int, temperature: Double): ModelReply {
         calls++
         lastSystem = system
+        lastMessages = messages
+        if (failNext) {
+            failNext = false
+            throw ModelException("model down", status = 500, reason = "server_error")
+        }
         return ModelReply(text = reply, promptTokens = 10, completionTokens = 5, costUsd = 0.001, latencyMs = 4)
     }
 }
@@ -102,6 +110,66 @@ class SessionTest {
         assertTrue("Sam" in system, "persona name missing")
         assertTrue("they moved in together in March" in system, "memory missing")
         assertTrue("G: hi" in system, "history missing")
+    }
+
+    @Test
+    fun turnSendsPriorTurnsAsRoleTaggedMessages() = runTest {
+        val h = Harness()
+        val id = h.manager.enter()
+        h.manager.turn(id, "hi")
+        h.manager.turn(id, "hello again")
+        assertEquals(
+            listOf(
+                ChatMessage("user", "hi"),
+                ChatMessage("assistant", "there you are"),
+                ChatMessage("user", "hello again"),
+            ),
+            h.model.lastMessages,
+        )
+        val system = h.model.lastSystem ?: ""
+        assertTrue("Sam" in system, "persona name missing")
+        assertTrue("they moved in together in March" in system, "memory missing")
+        assertTrue("G: hi" in system, "history missing")
+    }
+
+    @Test
+    fun turnContextWindowDropsOldestTurns() = runTest {
+        val h = Harness()
+        val id = h.manager.enter()
+        val seeded = (0 until 30).map { i ->
+            val role = if (i % 2 == 0) SessionManager.ROLE_USER else SessionManager.ROLE_COMPANION
+            val text = "seed$i".padEnd(300, 'x')
+            Turn(variantId = h.variant.variantId, sessionId = id, role = role, text = text, at = i.toLong())
+        }
+        seeded.forEach { h.store.addTurn(h.variant.variantId, it) }
+
+        h.manager.turn(id, "now")
+
+        val messages = h.model.lastMessages ?: emptyList()
+        assertTrue(messages.isNotEmpty(), "expected at least the current user message")
+        assertTrue(messages.first().content != seeded.first().text, "oldest seeded turn should have been dropped")
+        assertTrue(messages.any { it.content == seeded.last().text }, "a late seeded turn should be present")
+        assertEquals("now", messages.last().content)
+        assertEquals("user", messages.last().role)
+        val priorCount = messages.size - 1
+        assertTrue(priorCount <= SessionManager.MAX_CONTEXT_TURNS, "prior turns $priorCount exceeded cap")
+    }
+
+    @Test
+    fun modelFailureWritesNothing() = runTest {
+        val h = Harness()
+        val id = h.manager.enter()
+        h.model.failNext = true
+        assertFailsWith<ModelException> { h.manager.turn(id, "hi") }
+
+        assertTrue(h.store.turns(h.variant.variantId, id).isEmpty())
+        assertNull(h.store.get(h.variant.variantId, SessionManager.KEY_SPEND))
+        assertNull(h.store.get(h.variant.variantId, SessionManager.sessionSpendKey(id)))
+        assertNull(h.store.get(h.variant.variantId, SessionManager.sessionUnknownKey(id)))
+
+        // A subsequent successful turn works and records both turns.
+        h.manager.turn(id, "hi again")
+        assertEquals(2, h.store.turns(h.variant.variantId, id).size)
     }
 
     @Test

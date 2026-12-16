@@ -17,9 +17,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+/** One role-tagged message in a chat-completions conversation. Role is `user` or `assistant`. */
+data class ChatMessage(val role: String, val content: String)
+
 /** One completion call to the module's model. The module owns its key and its spend, not the app's. */
 interface ModelClient {
-    suspend fun complete(model: String, system: String, messages: List<String>, maxTokens: Int, temperature: Double): ModelReply
+    suspend fun complete(model: String, system: String, messages: List<ChatMessage>, maxTokens: Int, temperature: Double): ModelReply
 }
 
 data class ModelReply(
@@ -59,7 +62,7 @@ class OpenRouterClient(
     override suspend fun complete(
         model: String,
         system: String,
-        messages: List<String>,
+        messages: List<ChatMessage>,
         maxTokens: Int,
         temperature: Double,
     ): ModelReply = withContext(Dispatchers.IO) {
@@ -68,7 +71,7 @@ class OpenRouterClient(
             put("model", model)
             put("messages", buildJsonArray {
                 add(buildJsonObject { put("role", "system"); put("content", system) })
-                for (m in messages) add(buildJsonObject { put("role", "user"); put("content", m) })
+                for (m in messages) add(buildJsonObject { put("role", m.role); put("content", m.content) })
             })
             put("max_tokens", maxTokens)
             put("temperature", temperature)

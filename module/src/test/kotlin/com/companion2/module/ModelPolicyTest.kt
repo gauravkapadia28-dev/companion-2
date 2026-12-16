@@ -16,7 +16,7 @@ class ModelPolicyTest {
         var calls = 0
         var lastModel: String? = null
 
-        override suspend fun complete(model: String, system: String, messages: List<String>, maxTokens: Int, temperature: Double): ModelReply {
+        override suspend fun complete(model: String, system: String, messages: List<ChatMessage>, maxTokens: Int, temperature: Double): ModelReply {
             calls++
             lastModel = model
             return ModelReply("test", 10, 5, 0.05, 10)
@@ -61,6 +61,15 @@ class ModelPolicyTest {
         perSessionSoftLimitUsd = sessionSoft,
         monthlySoftLimitUsd = monthSoft,
     )
+
+    @Test
+    fun pinnedModelIsAnOpenRouterId() {
+        val pinned = ModelPolicy.DEFAULT.pinnedModel
+        val openRouterId = Regex("^[a-z0-9._-]+/[a-z0-9._-]+$")
+        assertTrue(openRouterId.matches(pinned), "pinned model '$pinned' must look like an OpenRouter id (vendor/model)")
+        assertEquals(1, pinned.count { it == '/' }, "pinned model must contain exactly one '/'")
+        assertTrue(pinned in ModelPolicy.DEFAULT.allowlist, "pinned model must be on the allowlist")
+    }
 
     @Test
     fun pinnedModelIsTheIdSentToTheModel() = runTest {
@@ -167,7 +176,7 @@ class ModelPolicyTest {
     fun unknownCostFailsClosedAndRecordsNothing() = runTest {
         val unknownModel = object : ModelClient {
             var calls = 0
-            override suspend fun complete(model: String, system: String, messages: List<String>, maxTokens: Int, temperature: Double): ModelReply {
+            override suspend fun complete(model: String, system: String, messages: List<ChatMessage>, maxTokens: Int, temperature: Double): ModelReply {
                 calls++
                 return ModelReply("lost-cost reply", 10, 5, -1.0, 4)
             }
@@ -299,11 +308,11 @@ class ModelPolicyTest {
 
     @Test
     fun parseOpenRouterModelsConvertsPerTokenToPerMillion() {
-        val json = """{"data":[{"id":"deepseek-flash","pricing":{"prompt":"0.00000015","completion":"0.00000060"}}]}"""
+        val json = """{"data":[{"id":"deepseek/deepseek-chat","pricing":{"prompt":"0.00000015","completion":"0.00000060"}}]}"""
         val result = parseOpenRouterModels(json)
         val models = (result as ParseResult.Parsed).models
         assertEquals(1, models.size)
-        assertEquals("deepseek-flash", models[0].id)
+        assertEquals("deepseek/deepseek-chat", models[0].id)
         assertEquals(0.15, models[0].usdPerMillionPrompt)
         assertEquals(0.6, models[0].usdPerMillionCompletion)
     }

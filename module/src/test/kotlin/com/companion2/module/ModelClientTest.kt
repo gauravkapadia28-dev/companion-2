@@ -1,6 +1,10 @@
 package com.companion2.module
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import java.io.File
@@ -20,7 +24,7 @@ class ModelClientTest {
         """.trimIndent()))
         server.start()
         val client = OpenRouterClient({ "k" }, baseUrl = server.url("/v1").toString())
-        val reply = client.complete("deepseek-flash", "sys", listOf("hi"), 100, 0.5)
+        val reply = client.complete("deepseek/deepseek-chat", "sys", listOf(ChatMessage("user", "hi")), 100, 0.5)
         assertEquals("hello again", reply.text)
         assertEquals(20, reply.promptTokens)
         assertEquals(8, reply.completionTokens)
@@ -28,7 +32,37 @@ class ModelClientTest {
         val req = server.takeRequest()
         assertEquals("/v1/chat/completions", req.path)
         assertTrue(req.getHeader("Authorization")!!.startsWith("Bearer "))
-        assertTrue(req.body.readUtf8().contains("\"model\":\"deepseek-flash\""))
+        assertTrue(req.body.readUtf8().contains("\"model\":\"deepseek/deepseek-chat\""))
+        server.shutdown()
+    }
+
+    @Test
+    fun requestMapsRolesInOrder() = runTest {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody("""
+            {"choices":[{"message":{"content":"ok"}}],
+             "usage":{"prompt_tokens":1,"completion_tokens":1,"cost":0.0}}
+        """.trimIndent()))
+        server.start()
+        val client = OpenRouterClient({ "k" }, baseUrl = server.url("/v1").toString())
+        client.complete(
+            "deepseek/deepseek-chat",
+            "sys",
+            listOf(
+                ChatMessage("user", "u1"),
+                ChatMessage("assistant", "a1"),
+                ChatMessage("user", "u2"),
+            ),
+            100,
+            0.5,
+        )
+        val req = server.takeRequest()
+        val body = Json.parseToJsonElement(req.body.readUtf8()).jsonObject
+        val messages = body["messages"]!!.jsonArray
+        val roles = messages.map { it.jsonObject["role"]!!.jsonPrimitive.content }
+        val contents = messages.map { it.jsonObject["content"]!!.jsonPrimitive.content }
+        assertEquals(listOf("system", "user", "assistant", "user"), roles)
+        assertEquals(listOf("sys", "u1", "a1", "u2"), contents)
         server.shutdown()
     }
 
@@ -41,7 +75,7 @@ class ModelClientTest {
         """.trimIndent()))
         server.start()
         val client = OpenRouterClient({ "secret" }, baseUrl = server.url("/api/v1").toString())
-        client.complete("some-model", "sys", listOf("hi"), 10, 0.5)
+        client.complete("some-model", "sys", listOf(ChatMessage("user", "hi")), 10, 0.5)
         val req = server.takeRequest()
         assertEquals(server.hostName, req.requestUrl!!.host)
         assertEquals("/api/v1/chat/completions", req.path)
@@ -59,7 +93,7 @@ class ModelClientTest {
         """.trimIndent()))
         server.start()
         val client = OpenRouterClient({ "k" }, baseUrl = server.url("/v1").toString())
-        val reply = client.complete("m", "sys", listOf("hi"), 10, 0.5)
+        val reply = client.complete("deepseek/deepseek-chat", "sys", listOf(ChatMessage("user", "hi")), 10, 0.5)
         assertEquals(-1.0, reply.costUsd, 0.0)
         server.shutdown()
     }
@@ -70,7 +104,7 @@ class ModelClientTest {
         server.enqueue(MockResponse().setResponseCode(401).setBody("{\"error\":{\"code\":\"invalid_api_key\",\"message\":\"bad key\"}}"))
         server.start()
         val client = OpenRouterClient({ "k" }, baseUrl = server.url("/v1").toString())
-        val e = runCatching { client.complete("m", "sys", listOf("hi"), 100, 0.5) }.exceptionOrNull()
+        val e = runCatching { client.complete("deepseek/deepseek-chat", "sys", listOf(ChatMessage("user", "hi")), 100, 0.5) }.exceptionOrNull()
         assertTrue(e is ModelException && e.status == 401)
         assertEquals("invalid_api_key", (e as ModelException).reason)
         server.shutdown()
@@ -84,7 +118,7 @@ class ModelClientTest {
         server.enqueue(MockResponse().setResponseCode(400).setBody(body))
         server.start()
         val client = OpenRouterClient({ "k" }, baseUrl = server.url("/v1").toString())
-        val e = runCatching { client.complete("m", "sys", listOf("SECRET_PROMPT"), 100, 0.5) }.exceptionOrNull()
+        val e = runCatching { client.complete("deepseek/deepseek-chat", "sys", listOf(ChatMessage("user", "SECRET_PROMPT")), 100, 0.5) }.exceptionOrNull()
         assertTrue(e is ModelException)
         val me = e as ModelException
         assertEquals(400, me.status)
@@ -103,7 +137,7 @@ class ModelClientTest {
         server.enqueue(MockResponse().setResponseCode(400).setBody(body))
         server.start()
         val client = OpenRouterClient({ "k" }, baseUrl = server.url("/v1").toString(), captureDebugBodies = true)
-        val e = runCatching { client.complete("m", "sys", listOf("hi"), 100, 0.5) }.exceptionOrNull()
+        val e = runCatching { client.complete("deepseek/deepseek-chat", "sys", listOf(ChatMessage("user", "hi")), 100, 0.5) }.exceptionOrNull()
         assertTrue(e is ModelException)
         assertEquals(body, (e as ModelException).debugBody)
         server.shutdown()
@@ -112,7 +146,7 @@ class ModelClientTest {
     @Test
     fun noKeyFailsBeforeAnyCall() = runTest {
         val client = OpenRouterClient({ null })
-        val e = runCatching { client.complete("m", "sys", listOf("hi"), 100, 0.5) }.exceptionOrNull()
+        val e = runCatching { client.complete("deepseek/deepseek-chat", "sys", listOf(ChatMessage("user", "hi")), 100, 0.5) }.exceptionOrNull()
         assertTrue(e is ModelException && e.message!!.contains("No module key"))
     }
 

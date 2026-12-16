@@ -406,3 +406,33 @@ the module did now lives here:
   release APK built (`demo-app/app/build/outputs/apk/release/app-release.apk`).
 - Contract for companion-app: `docs/intake-contract.md`. Still to do on a device: SEND → OK,
   repeat SEND → DUPLICATE, UPDATE → OK, foreign caller/signature → REJECTED.
+
+## Session addendum (2026-12-17): chat experience upgrade built with the crew (CHAT-00..11)
+
+Detailed plan + planner outputs: `scripts/crew_out/chat-experience/` (consultant brief + 6 small
+`crew.py plan` runs; big planner inputs length-stop because Flash reasoning eats the 3000 cap).
+Prompts: `scripts/prompts/chat-*.md` with the checklist in `scripts/prompts/README.md`.
+Built via `scripts/crew_out/chat/_build_runner.py` (prompt file -> crew.py build; `--max-tokens 32000`
+needed for the big Screens.kt rounds). Module: 115 tests green; app: `testDebugUnitTest` green +
+`assembleDebug` green.
+
+What changed (bridge untouched: Intake.kt / CompanionPort.kt / Contract.kt / share/* / manifest /
+docs/intake-contract.md / session_system.txt wording):
+- Pinned model fixed to a real OpenRouter id (`deepseek/deepseek-chat`) + guard test.
+- Real multi-turn: `ChatMessage(role, content)`; `turn()` sends a rolling window (24 turns / 6000 chars)
+  as user/assistant messages; user+companion turns recorded only after a successful reply.
+- `SessionManager`: `ensureGreeting` (kv `greeting`, generated once, cached, fail-soft),
+  `regenerate`, `editUserTurn`, `deleteTurn`, `deleteSession`, `clearUnknownCost`, `monthSpendUsd`,
+  per-variant generation settings (`gen.temperature` 0.0..1.5, `gen.maxTokens` 100..1600),
+  bounded `{{history}}`, private memory (`summarizeSession` -> kv `privateMemory` cap 8, rendered
+  under the existing `{{memories}}` block under "From your private conversations:").
+- `ModuleStore` (+InMemory +app PrivateModuleStore): `editTurn`, `deleteTurn`, `deleteSession`
+  (removes session+turns+session-scoped spend kv; outcomes untouched).
+- App: `assets/companion2/memory_summary.txt` + PrivateRuntime prompt pack serving;
+  ChatScreen bubbles/timestamps/auto-scroll/typing/Copy/Edit/Delete/Regenerate + greeting + post-exit
+  summary + spend banner/hard-cap disable + human error mapping + clear-unknown-cost action;
+  sessions list screen (title from first user turn, date, Open/Ended, delete confirm, New chat via
+  rating dialog) + read-only transcript; CharacterCardScreen (read-only snapshot card).
+- New module tests: ChatActionsTest (12), PrivateMemoryTest (9), plus SessionTest/ModelClientTest/
+  ModelPolicyTest additions.
+- Out of scope (unchanged): streaming replies, swipe alternative stacks, yes/no user personas.

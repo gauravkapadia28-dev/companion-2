@@ -23,9 +23,28 @@ interface ModuleStore {
     fun session(variantId: Long, id: Long): SessionRecord?
     fun sessions(variantId: Long): List<SessionRecord>
 
+    /**
+     * Delete a session and everything scoped to it (its turns and its session-scoped kv keys).
+     * Variant-scoped, existence-guarded: returns false and writes nothing if the variant or
+     * session does not exist. Outcomes are variant-scoped and are left untouched.
+     */
+    fun deleteSession(variantId: Long, sessionId: Long): Boolean
+
     // Turns
     fun addTurn(variantId: Long, t: Turn): Long
     fun turns(variantId: Long, sessionId: Long): List<Turn>
+
+    /**
+     * Edit a turn's text and timestamp. Variant-scoped, existence-guarded: returns null and
+     * writes nothing if the variant or turn does not exist.
+     */
+    fun editTurn(variantId: Long, turnId: Long, text: String, at: Long): Turn?
+
+    /**
+     * Delete a turn. Variant-scoped, existence-guarded: returns false and writes nothing if
+     * the variant or turn does not exist.
+     */
+    fun deleteTurn(variantId: Long, turnId: Long): Boolean
 
     // Outcomes
     fun addOutcome(variantId: Long, o: SessionOutcome): Long
@@ -128,6 +147,16 @@ class InMemoryModuleStore : ModuleStore {
     @Synchronized override fun session(variantId: Long, id: Long) = sessions[variantId]?.find { it.id == id }
     @Synchronized override fun sessions(variantId: Long) = sessions[variantId]?.toList() ?: emptyList()
 
+    @Synchronized override fun deleteSession(variantId: Long, sessionId: Long): Boolean {
+        if (!variants.containsKey(variantId)) return false
+        val sessionList = sessions[variantId] ?: return false
+        if (!sessionList.removeAll { it.id == sessionId }) return false
+        turns[variantId]?.removeAll { it.sessionId == sessionId }
+        kv.remove(variantId to SessionManager.sessionSpendKey(sessionId))
+        kv.remove(variantId to SessionManager.sessionUnknownKey(sessionId))
+        return true
+    }
+
     @Synchronized override fun addTurn(variantId: Long, t: Turn): Long {
         require(variants.containsKey(variantId)) { "Variant $variantId does not exist" }
         require(t.variantId == variantId) { "Turn variantId mismatch" }
@@ -138,6 +167,22 @@ class InMemoryModuleStore : ModuleStore {
 
     @Synchronized override fun turns(variantId: Long, sessionId: Long) = 
         turns[variantId]?.filter { it.sessionId == sessionId } ?: emptyList()
+
+    @Synchronized override fun editTurn(variantId: Long, turnId: Long, text: String, at: Long): Turn? {
+        if (!variants.containsKey(variantId)) return null
+        val list = turns[variantId] ?: return null
+        val idx = list.indexOfFirst { it.id == turnId }
+        if (idx < 0) return null
+        val updated = list[idx].copy(text = text, at = at)
+        list[idx] = updated
+        return updated
+    }
+
+    @Synchronized override fun deleteTurn(variantId: Long, turnId: Long): Boolean {
+        if (!variants.containsKey(variantId)) return false
+        val list = turns[variantId] ?: return false
+        return list.removeAll { it.id == turnId }
+    }
 
     @Synchronized override fun addOutcome(variantId: Long, o: SessionOutcome): Long {
         require(variants.containsKey(variantId)) { "Variant $variantId does not exist" }

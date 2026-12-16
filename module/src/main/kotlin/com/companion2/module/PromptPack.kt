@@ -13,6 +13,14 @@ class PromptPack(private val read: (String) -> String?) {
             ?: error("the prompt pack is missing session_system.txt; the module carries no prompt text of its own")
     }
 
+    /**
+     * Optional template for the private memory note written after a session ends.
+     * Null when the pack does not ship `memory_summary.txt`; never throws.
+     */
+    val memorySummary: String? by lazy {
+        runCatching { read("memory_summary.txt") }.getOrNull()
+    }
+
     companion object {
         fun fill(template: String, values: Map<String, String>): String {
             var out = template

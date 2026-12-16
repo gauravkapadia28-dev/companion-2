@@ -90,8 +90,8 @@ class VariantScopingTest {
         assertEquals("alpha-message", h.store.turns(variantA.variantId, sessionA).first().text)
         assertEquals("beta-message", h.store.turns(variantB.variantId, sessionB).first().text)
         // Each model only ever saw its own variant's prompt content.
-        assertEquals(listOf("alpha-message"), modelA.lastMessages)
-        assertEquals(listOf("beta-message"), modelB.lastMessages)
+        assertEquals(listOf(ChatMessage("user", "alpha-message")), modelA.lastMessages)
+        assertEquals(listOf(ChatMessage("user", "beta-message")), modelB.lastMessages)
         assertFalse(modelA.lastSystem!!.contains("beta-message"))
         assertFalse(modelB.lastSystem!!.contains("alpha-message"))
     }
@@ -158,8 +158,8 @@ class VariantScopingTest {
 
     private class RecordingModel : ModelClient {
         var lastSystem: String? = null
-        var lastMessages: List<String>? = null
-        override suspend fun complete(model: String, system: String, messages: List<String>, maxTokens: Int, temperature: Double): ModelReply {
+        var lastMessages: List<ChatMessage>? = null
+        override suspend fun complete(model: String, system: String, messages: List<ChatMessage>, maxTokens: Int, temperature: Double): ModelReply {
             lastSystem = system
             lastMessages = messages
             return ModelReply(text = "reply", promptTokens = 10, completionTokens = 5, costUsd = 0.001, latencyMs = 4)

@@ -26,8 +26,8 @@ data class ModelPolicy(
 
     companion object {
         val DEFAULT = ModelPolicy(
-            pinnedModel = "deepseek-flash",
-            allowlist = setOf("deepseek-flash"),
+            pinnedModel = "deepseek/deepseek-chat",
+            allowlist = setOf("deepseek/deepseek-chat"),
             perSessionCostCapUsd = 0.10,
             monthlyBudgetCapUsd = 5.00,
         )

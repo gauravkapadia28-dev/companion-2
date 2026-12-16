@@ -231,6 +231,23 @@ class PrivateModuleStore(
         if (!exists(variantId)) emptyList() else dataFor(variantId).sessions.map { it.toRecord() }
 
     @Synchronized
+    override fun deleteSession(variantId: Long, sessionId: Long): Boolean {
+        if (!exists(variantId)) return false
+        val data = dataFor(variantId)
+        if (data.sessions.none { it.id == sessionId }) return false
+        val kv = data.kv.toMutableMap()
+        kv.remove("spend.session.$sessionId")
+        kv.remove("spend.session.$sessionId.unknown")
+        cache[variantId] = data.copy(
+            sessions = data.sessions.filterNot { it.id == sessionId },
+            turns = data.turns.filterNot { it.sessionId == sessionId },
+            kv = kv,
+        )
+        saveVariant(variantId)
+        return true
+    }
+
+    @Synchronized
     override fun addTurn(variantId: Long, t: Turn): Long {
         if (!exists(variantId)) return 0L
         require(t.variantId == variantId) { "Turn variantId mismatch" }
@@ -247,6 +264,29 @@ class PrivateModuleStore(
     override fun turns(variantId: Long, sessionId: Long): List<Turn> =
         if (!exists(variantId)) emptyList()
         else dataFor(variantId).turns.filter { it.sessionId == sessionId }.map { it.toRecord() }
+
+    @Synchronized
+    override fun editTurn(variantId: Long, turnId: Long, text: String, at: Long): Turn? {
+        if (!exists(variantId)) return null
+        val data = dataFor(variantId)
+        val idx = data.turns.indexOfFirst { it.id == turnId }
+        if (idx < 0) return null
+        val updated = data.turns[idx].copy(text = text, at = at)
+        val turns = data.turns.toMutableList().also { it[idx] = updated }
+        cache[variantId] = data.copy(turns = turns)
+        saveVariant(variantId)
+        return updated.toRecord()
+    }
+
+    @Synchronized
+    override fun deleteTurn(variantId: Long, turnId: Long): Boolean {
+        if (!exists(variantId)) return false
+        val data = dataFor(variantId)
+        if (data.turns.none { it.id == turnId }) return false
+        cache[variantId] = data.copy(turns = data.turns.filterNot { it.id == turnId })
+        saveVariant(variantId)
+        return true
+    }
 
     @Synchronized
     override fun addOutcome(variantId: Long, o: SessionOutcome): Long {
@@ -409,4 +449,3 @@ class PrivateEntryStore(private val dir: File, private val codec: VaultCodec) : 
         return updated
     }
 }
-
